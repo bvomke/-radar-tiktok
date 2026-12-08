@@ -1,7 +1,6 @@
 {
   "countries": ["TH", "VN", "ID"],
   "input": {
-    {
     "categories": [
         "601450"
     ],
@@ -9,5 +8,4 @@
     "maxItems": 200,
     "maxItemsPerQuery": 200
 }
-  }
 }
