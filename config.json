@@ -1,6 +1,13 @@
 {
   "countries": ["TH", "VN", "ID"],
   "input": {
-    "COLE_AQUI": "Apague esta linha e cole aqui o conteudo da aba JSON do coletor no Apify (sem as chaves externas)"
+    {
+    "categories": [
+        "601450"
+    ],
+    "country": "US",
+    "maxItems": 200,
+    "maxItemsPerQuery": 200
+}
   }
 }
