@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: node /update.mjs
+      - run: node update.mjs
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
       - run: |
