@@ -1,11 +1,25 @@
 {
-  "countries": ["US", "GB", "MX", "JP", "ID", "MY", "PH", "TH", "VN", "SG"],
+  "countries": ["TH", "VN", "ID", "MY", "PH", "SG", "JP", "US", "GB", "MX"],
+  "categorias": [
+    { "id": "601450", "nome": "Beleza" },
+    { "id": "600001", "nome": "Casa" },
+    { "id": "601739", "nome": "Eletrônicos" },
+    { "id": "601152", "nome": "Moda feminina" },
+    { "id": "602118", "nome": "Pets" }
+  ],
+  "buscas_eua": ["mug", "air fryer", "phone case", "serum", "pet toy"],
+  "buscas_eua_max": 20,
   "input": {
-    "categories": [
-        "601450"
-    ],
     "country": "US",
-    "maxItems": 200,
-    "maxItemsPerQuery": 200
-}
+    "maxItems": 30,
+    "maxItemsPerQuery": 30
+  },
+  "criativos": {
+    "ativar": true,
+    "paises": ["BR", "US", "TH", "VN", "ID", "JP"],
+    "maxPorPais": 30,
+    "periodo": "30",
+    "ordenar": "for_you",
+    "palavras": []
+  }
 }
