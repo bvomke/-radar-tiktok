@@ -1,248 +1,86 @@
-
 import fs from "node:fs";
-
 const cfg = JSON.parse(fs.readFileSync("config.json", "utf8"));
 const token = process.env.APIFY_TOKEN;
-
-if (!token) {
-  console.error("Falta o segredo APIFY_TOKEN.");
-  process.exit(1);
-}
-
-if (cfg.input && cfg.input.COLE_AQUI) {
-  console.error("Edite o config.json: cole o JSON do Apify no campo input.");
-  process.exit(1);
-}
-
+if (!token) { console.error("Falta o segredo APIFY_TOKEN."); process.exit(1); }
+const cats = cfg.categorias && cfg.categorias.length ? cfg.categorias : [{ id: "601450", nome: "Beleza" }];
 const actor = cfg.actor || "genial_candlestand~tiktok-shop-products-scraper";
-
-let old = { items: [], updatedAt: null };
-try {
-  old = JSON.parse(fs.readFileSync("data/products.json", "utf8"));
-} catch {}
-
-const before = new Map(
-  (old.items || []).map(i => [i.url || i.title, i.sold])
-);
-
-const pick = (o, ks) => {
-  for (const k of ks) {
-    const v = o[k];
-    if (v !== undefined && v !== null && v !== "") return v;
-  }
-  return null;
+const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return d; } };
+const old = read("data/products.json", { items: [], updatedAt: null });
+const nz = i => i.nicho || "Beleza";
+const key = i => i.country + "|" + nz(i) + "|" + (i.url || i.title);
+const before = new Map(old.items.map(i => [key(i), i.sold]));
+const run = async (a, input) => {
+  const r = await fetch(`https://api.apify.com/v2/acts/${a}/run-sync-get-dataset-items`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(input)
+  });
+  if (!r.ok) throw new Error(r.status + " " + (await r.text()).slice(0, 200));
+  return r.json();
 };
-
-const num = v => {
-  if (v === null || v === undefined || v === "") return null;
-  const n = Number(String(v).replace(/[^0-9.]/g, ""));
-  return Number.isFinite(n) ? n : null;
+const put = (o, k, v) => { if (v !== null && v !== undefined && v !== "") o[k] = v; };
+const conv = (p, country, nicho) => {
+  const extra = {};
+  put(extra, "brand", p.brand); put(extra, "priceMax", p.priceMax); put(extra, "discountPercent", p.discountPercent);
+  put(extra, "skuCount", p.skuCount);
+  if (Array.isArray(p.labels) && p.labels.length) put(extra, "labels", p.labels.join(", "));
+  if (p.freeShipping != null) put(extra, "freeShipping", p.freeShipping ? "Sim" : "Não");
+  if (p.sellerVerified != null) put(extra, "sellerVerified", p.sellerVerified ? "Sim" : "Não");
+  put(extra, "position", p.position); put(extra, "query", p.query);
+  const videos = p.videoUrl ? [{ url: p.videoUrl, cover: p.videoCoverUrl || null, info: { titulo: p.videoTitle, autor: p.videoAuthor, plays: p.videoPlayCount, curtidas: p.videoLikeCount, data: p.videoPublishedAt } }] : [];
+  const it = {
+    country, nicho, title: p.title || null, image: p.imageUrl || null,
+    price: p.price ?? null, originalPrice: p.originalPrice ?? null, currency: p.currency || null,
+    sold: p.soldCount ?? null, rating: p.rating ?? null, reviews: p.reviewsCount ?? null,
+    shop: p.sellerName || null, url: p.url || null, videos, extra
+  };
+  const prev = before.get(key(it));
+  it.delta = prev != null && it.sold != null ? it.sold - prev : null;
+  return it;
 };
-
-const img = v =>
-  Array.isArray(v)
-    ? img(v[0])
-    : v && typeof v === "object"
-      ? v.url || v.src || null
-      : v || null;
-
-// Idioma provável do título em cada mercado.
-const LANG = {
-  TH: "th",
-  VN: "vi",
-  ID: "id",
-  MY: "ms",
-  PH: "tl",
-  SG: "en",
-  JP: "ja",
-  MX: "es",
-  US: "en",
-  GB: "en"
-};
-
-// Cache salvo no próprio products.json.
-const translationCache = old.translationCache || {};
-const today = new Date().toISOString().slice(0, 10);
-
-let usage = old.translationUsage || { date: today, chars: 0 };
-
-if (usage.date !== today) {
-  usage = { date: today, chars: 0 };
-}
-
-const DAILY_LIMIT = 4500;
-const MAX_TITLE_CHARS = 500;
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-async function translateTitle(text, country) {
-  const source = LANG[country] || "en";
-  const key = source + "|" + text.trim().toLowerCase();
-
-  if (translationCache[key]) return translationCache[key];
-
-  if (!text.trim() || text.length > MAX_TITLE_CHARS) return null;
-  if (source === "en") {
-    translationCache[key] = text;
-    return text;
-  }
-
-  const remaining = DAILY_LIMIT - usage.chars;
-  if (remaining < text.length) return null;
-
-  // Conta o texto antes da chamada para não exceder
-  // o limite mesmo se o serviço falhar.
-  usage.chars += text.length;
-
-  try {
-    const params = new URLSearchParams({
-      q: text,
-      langpair: source + "|pt-BR"
-    });
-
-    const response = await fetch(
-      "https://api.mymemory.translated.net/get?" + params,
-      { signal: AbortSignal.timeout(10000) }
-    );
-
-    if (!response.ok) throw new Error("HTTP " + response.status);
-
-    const data = await response.json();
-    const result = data.responseData?.translatedText?.trim();
-
-    if (
-      !result ||
-      /MYMEMORY WARNING|PLEASE SELECT TWO DISTINCT LANGUAGES/i.test(result)
-    ) {
-      return null;
-    }
-
-    translationCache[key] = result;
-    return result;
-  } catch (error) {
-    console.error("Falha na tradução:", error.message);
-    return null;
-  } finally {
-    await sleep(350);
-  }
-}
-
-const items = [];
-const status = {};
-
+const items = [], status = {};
+let ok = 0;
 for (const c of cfg.countries) {
+  for (const cat of cats) {
+    const tag = c + "/" + cat.nome;
+    try {
+      const rows = await run(actor, { ...cfg.input, country: c, categories: [cat.id] });
+      rows.forEach(p => { const it = conv(p, c, cat.nome); if (it.title) items.push(it); });
+      status[tag] = rows.length; ok++;
+    } catch (e) {
+      console.error(tag, e.message); status[tag] = "erro";
+      items.push(...old.items.filter(i => i.country === c && nz(i) === cat.nome));
+    }
+  }
+}
+if (cfg.buscas_eua && cfg.buscas_eua.length) {
   try {
-    const r = await fetch(
-      `https://api.apify.com/v2/acts/${actor}/run-sync-get-dataset-items`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({ ...cfg.input, country: c })
-      }
-    );
-
-    if (!r.ok) {
-      throw new Error(r.status + " " + (await r.text()).slice(0, 200));
-    }
-
-    const rows = await r.json();
-
-    for (const p of rows) {
-      const title = pick(p, ["title", "name", "productName"]);
-
-      const it = {
-        country: c,
-        title,
-        originalTitle: title,
-        titlePt: null,
-        image: img(pick(p, [
-          "image", "imageUrl", "cover", "thumbnail", "images"
-        ])),
-        price: num(pick(p, ["price", "currentPrice"])),
-        originalPrice: num(pick(p, ["originalPrice"])),
-        currency: pick(p, ["currency"]),
-        sold: num(pick(p, ["soldCount", "sold"])),
-        rating: num(pick(p, ["rating"])),
-        reviews: num(pick(p, ["reviewsCount", "reviews"])),
-        shop: pick(p, ["sellerName", "shop"]),
-        url: pick(p, ["url", "productUrl", "link"])
-      };
-
-      const prev = before.get(it.url || it.title);
-      it.delta =
-        prev != null && it.sold != null
-          ? it.sold - prev
-          : null;
-
-      if (it.title) items.push(it);
-    }
-
-    status[c] = rows.length;
-  } catch (error) {
-    console.error(c, error.message);
-    status[c] = "erro";
-
-    // Preserva os dados anteriores se um país falhar.
-    items.push(...(old.items || []).filter(i => i.country === c));
+    const rows = await run(actor, { ...cfg.input, country: "US", categories: [], queries: cfg.buscas_eua, maxItemsPerQuery: cfg.buscas_eua_max || 20 });
+    rows.forEach(p => { const it = conv(p, "US", "Busca EUA"); if (it.title) items.push(it); });
+    status["busca/EUA"] = rows.length; ok++;
+  } catch (e) {
+    console.error("busca EUA", e.message); status["busca/EUA"] = "erro";
+    items.push(...old.items.filter(i => nz(i) === "Busca EUA"));
   }
 }
-
-if (!items.length) {
-  console.error("Nenhum produto coletado.");
-  process.exit(1);
-}
-
-// Traduz depois da coleta para que falhas de tradução
-// não interrompam as consultas aos países.
-let translated = 0;
-let untranslated = 0;
-
-for (const item of items) {
-  const original = item.originalTitle || item.title;
-  item.originalTitle = original;
-
-  const source = LANG[item.country] || "en";
-  const key = source + "|" + original.trim().toLowerCase();
-
-  if (translationCache[key]) {
-    item.titlePt = translationCache[key];
-  } else {
-    item.titlePt = await translateTitle(original, item.country);
+let cr = read("data/criativos.json", { items: [], updatedAt: null });
+if (cfg.criativos && cfg.criativos.ativar) {
+  const all = [];
+  for (const c of cfg.criativos.paises || []) {
+    try {
+      const rows = await run("aurelix~tiktok-creative-center-scraper", {
+        countries: [c], period: String(cfg.criativos.periodo || "30"),
+        sortBy: cfg.criativos.ordenar || "for_you", maxResults: cfg.criativos.maxPorPais || 30,
+        keywords: cfg.criativos.palavras || []
+      });
+      rows.forEach(a => all.push({ id: a.ad_id, rank: a.rank, country: a.country || c, brand: a.brand_name, title: a.ad_title, industry: a.industry, objective: a.objective, ctr: a.ctr_label, likes: a.likes, budget: a.budget_level, video: a.video_url, cover: a.cover_url, duration: a.duration_s, url: a.detail_url }));
+      status["criativos/" + c] = rows.length;
+    } catch (e) { console.error("criativos", c, e.message); status["criativos/" + c] = "erro"; }
   }
-
-  // Mantém o título em português no campo que o site
-  // já utiliza; se não houver tradução, mantém o original.
-  item.title = item.titlePt || original;
-
-  if (item.titlePt) translated++;
-  else untranslated++;
+  if (all.length) cr = { updatedAt: new Date().toISOString(), items: all };
 }
-
 fs.mkdirSync("data", { recursive: true });
-
-fs.writeFileSync(
-  "data/products.json",
-  JSON.stringify({
-    updatedAt: new Date().toISOString(),
-    previousUpdate: old.updatedAt,
-    status,
-    translation: {
-      language: "pt-BR",
-      translated,
-      untranslated,
-      cacheEntries: Object.keys(translationCache).length,
-      dailyCharacters: usage.chars,
-      dailyLimit: DAILY_LIMIT
-    },
-    translationUsage: usage,
-    translationCache,
-    items
-  })
-);
-
-console.log("Coleta concluída:", status);
-console.log("Títulos traduzidos:", translated);
-console.log("Títulos sem tradução:", untranslated);
-console.log("Caracteres usados hoje:", usage.chars);
+fs.writeFileSync("data/criativos.json", JSON.stringify(cr));
+if (!ok) { console.error("Nenhum produto coletado.", status); process.exit(1); }
+fs.writeFileSync("data/products.json", JSON.stringify({ updatedAt: new Date().toISOString(), previousUpdate: old.updatedAt, status, items }));
+console.log("Pronto:", status);
